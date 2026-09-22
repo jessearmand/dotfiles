@@ -2,6 +2,11 @@
 # Only install package versions published at least 7 days ago
 minimumReleaseAge = 604800
 minimumReleaseAgeExcludes = [
+  "ai-cli",
+  "ai",
+  "@ai-sdk/gateway",
+  "@ai-sdk/provider",
+  "@ai-sdk/provider-utils",
   "cc-safety-net",
   "@openai/codex",
   "@earendil-works/pi-coding-agent",
@@ -10,5 +15,5 @@ minimumReleaseAgeExcludes = [
   "@earendil-works/pi-tui",
   "@earendil-works/pi-codemode",
   "@earendil-works/pi-agent-core",
-  "@earendil-works/pi-telemetry"
+  "@earendil-works/pi-telemetry",
 ]
