@@ -87,8 +87,10 @@ npm_resolve_lockfile() {
     attempts=$((attempts + 1))
     # npm 12 defaults allow-remote=none and treats a dependency on `npm`
     # itself as a remote tarball; nothing is installed here, only resolved.
+    # The versions are already installed, so the min-release-age quarantine
+    # must not reject the newer ones.
     if out=$(npm install --prefix "$proj" --package-lock-only --ignore-scripts \
-      --no-audit --no-fund --allow-remote=all 2>&1); then
+      --no-audit --no-fund --allow-remote=all --min-release-age=0 2>&1); then
       return 0
     fi
     missing=$(printf '%s\n' "$out" | sed -n "s/.*resource '\(.*\)@[^@']*' could not be found.*/\1/p" | head -1)
@@ -100,10 +102,26 @@ npm_resolve_lockfile() {
   return 1
 }
 
+# The npm on PATH can live outside the global prefix (mise's npm tool, for
+# example), shadowing the copy that ships with Node there. Audit the npm that
+# actually runs, and say so when it is not the one in the prefix.
+npm_use_active() {
+  deps=$1
+  active=$(npm --version 2>/dev/null) || active=''
+  [ -n "$active" ] || { printf '%s' "$deps"; return; }
+  prefixed=$(printf '%s' "$deps" | jq -r '.npm // empty')
+  if [ -n "$prefixed" ] && [ "$prefixed" != "$active" ]; then
+    printf 'npm %s on PATH shadows npm %s in the global prefix; auditing %s\n' \
+      "$active" "$prefixed" "$active" >&2
+  fi
+  printf '%s' "$deps" | jq -c --arg v "$active" '.npm = $v'
+}
+
 audit_npm() {
   has npm || { record npm "$NOT_INSTALLED" ''; return; }
   deps=$(npm ls -g --depth=0 --json 2>/dev/null \
     | jq -c '(.dependencies // {}) | with_entries(.value = .value.version)')
+  deps=$(npm_use_active "$deps")
   names=$(printf '%s' "$deps" | jq -r 'keys | join(" ")')
   if [ -z "$names" ]; then
     printf 'no global packages installed\n'
