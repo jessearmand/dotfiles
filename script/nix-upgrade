@@ -76,6 +76,17 @@ done
 [ "$(uname -s)" = Darwin ] || { printf 'error: macOS only\n' >&2; exit 1; }
 [ -x "$NIX" ] || { printf 'error: %s not found\n' "$NIX" >&2; exit 1; }
 
+# --apply and --grant prompt for a sudo password and wait for Enter, so they
+# need a real terminal (not `!` in an agent session or a piped run). Check up
+# front and cache sudo credentials before anything changes.
+if [ "$MODE" != dry-run ]; then
+  if [ ! -t 0 ]; then
+    printf 'error: --%s needs an interactive terminal (sudo password, Enter prompt)\n' "$MODE" >&2
+    exit 1
+  fi
+  sudo -v
+fi
+
 case "$MODE" in
   dry-run)
     show_state
