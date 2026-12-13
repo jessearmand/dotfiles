@@ -210,6 +210,7 @@ done
 
 for f in \
   nix/nix.conf \
+  nixpkgs/config.nix \
   uv/uv.toml; do
   link_config_one "$f"
 done

@@ -44,6 +44,7 @@ mise run audit:agent:install  # weekly launchd agent; also audit:agent:run/statu
 | `gitmessage` | Git commit message template |
 | `ripgreprc` | Ripgrep config: hidden files, smart case, line limits |
 | `config/nix/nix.conf` | Nix experimental features (nix-command, flakes) |
+| `config/nixpkgs/config.nix` | nixpkgs: allow-list of unfree packages (e.g. `docker-sbx`) |
 | `npmrc` | npm: skip versions published in the last 7 days |
 | `bunfig.toml` | bun: skip versions published in the last 7 days |
 | `config/pnpm/config.yaml` | pnpm: skip versions published in the last 7 days |
@@ -61,7 +62,11 @@ mise run audit:agent:install  # weekly launchd agent; also audit:agent:run/statu
   (`nix profile list`); Homebrew is reserved for macOS-specific / daemon tools
   (colima, docker, lsusb, mactop) and casks. Requires `~/.config/nix/nix.conf`
   with `experimental-features = nix-command flakes` — tracked here as
-  `config/nix/nix.conf` and linked by `link-dotfiles`.
+  `config/nix/nix.conf` and linked by `link-dotfiles`. Unfree packages are
+  refused unless listed in `config/nixpkgs/config.nix` (linked to
+  `~/.config/nixpkgs/config.nix`); flake installables only read it with
+  `--impure`, so install and upgrade those with
+  `nix profile add --impure nixpkgs#<pkg>` / `nix profile upgrade --impure --all`.
 
 ## Git Aliases
 
