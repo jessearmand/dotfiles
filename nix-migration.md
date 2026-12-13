@@ -381,7 +381,7 @@ via `codesign -dv`). This is normal. macOS only complains if Gatekeeper sees
 the binary in a quarantined location (downloads, etc.) — `~/.nix-profile/bin/`
 is fine.
 
-### App bundles need daemon privacy grants (and lose them on upgrade)
+### App bundles need a temporary daemon grant (and lose it on upgrade)
 
 Packages whose output contains a signed `.app` bundle — e.g. unfree
 `docker-sbx`, whose `bin/sbx` links into `Sbx.app/Contents/MacOS/` — fail at
@@ -393,23 +393,40 @@ error: clearing flags of path "/nix/store/…-docker-sbx-0.55.0/Applications/Sbx
 
 The daemon canonicalises every output (owner → root, mtime → 1970,
 `lchflags(path, 0)`), and macOS protects app bundles (`com.apple.macl`) from
-any process without the privacy grants — root included. Unfree packages hit
-this more often because Hydra doesn't cache them, so they always build locally.
+any process without the App Management privacy permission — root included.
+Unfree packages hit this more often because Hydra doesn't cache them, so they
+always build locally.
 
-Fix (macOS 27.2.1 needed **both**; App Management alone still failed):
+**Grant it only for the build.** Builds aren't sandboxed on darwin
+(`nix config show sandbox` → `false`) and run as children of the daemon, so a
+permission granted to the daemon likely extends to every local build script.
+App Management would let any of them modify other apps' bundles; Full Disk
+Access would let them read Mail, Messages, Safari history and other apps'
+data. So:
 
-1. System Settings → Privacy & Security → **Full Disk Access** and
-   **App Management**: add the daemon binary
-   (`readlink -f /nix/var/nix/profiles/default/bin/nix-daemon`).
-2. `sudo launchctl kickstart -k system/org.nixos.nix-daemon`, then rebuild.
+```sh
+mise run nix:grant      # App Management on for the daemon binary, restart daemon
+nix profile add --impure nixpkgs#docker-sbx
+mise run nix:revoke     # App Management off, restart daemon
+```
+
+(Both wrap `script/nix-upgrade`; by hand: System Settings → Privacy &
+Security → App Management, add
+`readlink -f /nix/var/nix/profiles/default/bin/nix-daemon`, then
+`sudo launchctl kickstart -k system/org.nixos.nix-daemon`.)
+
+The first `docker-sbx` install succeeded only after both App Management and
+Full Disk Access were on, but the daemon had also not been restarted after the
+App Management grant, so that run doesn't show Full Disk Access was needed.
+Try App Management plus a restart first; add Full Disk Access only if that
+still fails, and remove it right after.
 
 **Upgrades revoke this.** The binary is ad-hoc signed (no Team ID), so TCC
-pins the grant to that build's code hash; `nix upgrade-nix` installs a new
-build at a new path and both grants silently stop matching. Cached packages
-keep installing, so the breakage only surfaces on the next local app-bundle
-build. Upgrade with `mise run nix:upgrade:apply` (wraps `script/nix-upgrade`:
-upgrades, prints the new binary, opens both panes, waits, restarts the
-daemon); `mise run nix:grant` redoes just the grant.
+pins a grant to that build's code hash; `nix upgrade-nix` installs a new
+build at a new path and any grant silently stops matching. Cached packages
+keep installing, so it only shows on the next local app-bundle build.
+`mise run nix:upgrade:apply` upgrades and reminds you to remove the stale
+entries; `nix:grant` then targets the new binary.
 
 ## Migration patterns and recipes
 

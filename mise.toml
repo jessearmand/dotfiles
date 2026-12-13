@@ -47,9 +47,13 @@ description = "Dry run: installed Nix, daemon binary, and the version upgrade-ni
 run = "script/nix-upgrade --dry-run"
 
 [tasks."nix:upgrade:apply"]
-description = "Upgrade Nix, re-grant Full Disk Access + App Management, restart the daemon (sudo)"
+description = "Upgrade Nix (sudo); earlier privacy grants stop matching the new daemon"
 run = "script/nix-upgrade --apply"
 
 [tasks."nix:grant"]
-description = "Re-grant the daemon's macOS privacy permissions and restart it (sudo)"
+description = "Temporarily turn on App Management for the daemon, for app-bundle builds (sudo)"
 run = "script/nix-upgrade --grant"
+
+[tasks."nix:revoke"]
+description = "Turn the daemon's App Management back off after the build (sudo)"
+run = "script/nix-upgrade --revoke"

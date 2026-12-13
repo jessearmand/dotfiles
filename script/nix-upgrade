@@ -1,31 +1,38 @@
 #!/bin/sh
-# Upgrades the multi-user Nix install and walks through re-granting the macOS
-# privacy permissions the daemon needs.
+# Upgrades the multi-user Nix install, and toggles the macOS App Management
+# permission the daemon needs to build outputs containing a signed .app bundle
+# (e.g. docker-sbx; otherwise "clearing flags of path ...: Operation not
+# permitted").
+#
+# The grant is meant to be temporary. Builds are not sandboxed on darwin
+# (sandbox = false) and run as children of the daemon, so whatever privacy
+# permission the daemon holds, every local build likely inherits. Turn App
+# Management on for the build, then off again. Full Disk Access is a
+# last-resort fallback only: it would expose Mail, Messages, etc. to builds.
 #
 # Nix binaries are ad-hoc signed (no Team ID), so TCC pins a grant to that
-# build's code hash: every `nix upgrade-nix` produces a binary that the
-# existing Full Disk Access / App Management entries no longer match. Without
-# them the daemon cannot finish building outputs that contain a signed .app
-# bundle (e.g. docker-sbx): "clearing flags of path ...: Operation not
-# permitted". Apple ships no CLI to grant TCC, so this opens the panes and
-# waits; the grant itself is manual.
+# build's code hash and `nix upgrade-nix` silently invalidates it. Apple ships
+# no CLI to grant TCC, so this opens the pane and waits; toggling is manual.
 set -eu
 
 NIX=/nix/var/nix/profiles/default/bin/nix
 DAEMON_LINK=/nix/var/nix/profiles/default/bin/nix-daemon
 DAEMON_LABEL=system/org.nixos.nix-daemon
-PANE=x-apple.systempreferences:com.apple.preference.security
+APP_MANAGEMENT='x-apple.systempreferences:com.apple.preference.security?Privacy_AppBundles'
 
 usage() {
   cat <<'USAGE'
-Usage: script/nix-upgrade [--dry-run | --apply | --grant]
+Usage: script/nix-upgrade [--dry-run | --apply | --grant | --revoke]
 
-  --dry-run  (default) show the installed Nix, the daemon binary that holds
-             the privacy grants, and the version an upgrade would install.
-  --apply    run `sudo nix upgrade-nix`, then do the --grant steps.
-  --grant    re-grant without upgrading: print the daemon binary, open the
-             Full Disk Access and App Management panes, wait, then restart
-             the daemon (sudo) and confirm it came back.
+  --dry-run  (default) show the installed Nix, the daemon binary, and the
+             version an upgrade would install.
+  --apply    run `sudo nix upgrade-nix`. Any earlier grant stops matching the
+             new binary; use --grant when you next build an app bundle.
+  --grant    temporarily allow app-bundle builds: print the daemon binary,
+             open App Management, wait for you to turn it on, restart the
+             daemon (sudo). Run --revoke after the build.
+  --revoke   open App Management, wait for you to turn nix off, restart the
+             daemon (sudo) so no running process keeps the permission.
 USAGE
 }
 
@@ -40,16 +47,7 @@ show_state() {
     sed 's/^/           /'
 }
 
-grant() {
-  bin=$(daemon_binary)
-  printf '\nGrant both permissions to:\n  %s\n\n' "$bin"
-  printf 'In each pane: remove any older nix entry, click +, press Cmd-Shift-G,\n'
-  printf 'paste the path above, and make sure the toggle is on.\n'
-  open "$PANE?Privacy_AllFiles"
-  open "$PANE?Privacy_AppBundles"
-  printf '\nPress Enter once both are granted (Ctrl-C to stop) '
-  read -r _
-
+restart_daemon() {
   sudo launchctl kickstart -k "$DAEMON_LABEL"
   # kickstart returns before the new process is up; give it a moment.
   sleep 2
@@ -62,12 +60,22 @@ grant() {
     "$running" "$(ps -o lstart= -p "$running")"
 }
 
+# $1: what to tell the user to do in the App Management pane.
+toggle_app_management() {
+  printf '\nApp Management, daemon binary:\n  %s\n\n%s\n' "$(daemon_binary)" "$1"
+  open "$APP_MANAGEMENT"
+  printf '\nPress Enter when done (Ctrl-C to stop) '
+  read -r _
+  restart_daemon
+}
+
 MODE=dry-run
 for arg in "$@"; do
   case "$arg" in
     --dry-run) MODE=dry-run ;;
     --apply) MODE=apply ;;
     --grant) MODE=grant ;;
+    --revoke) MODE=revoke ;;
     -h | --help) usage; exit 0 ;;
     *) usage >&2; exit 2 ;;
   esac
@@ -76,9 +84,10 @@ done
 [ "$(uname -s)" = Darwin ] || { printf 'error: macOS only\n' >&2; exit 1; }
 [ -x "$NIX" ] || { printf 'error: %s not found\n' "$NIX" >&2; exit 1; }
 
-# --apply and --grant prompt for a sudo password and wait for Enter, so they
-# need a real terminal (not `!` in an agent session or a piped run). Check up
-# front and cache sudo credentials before anything changes.
+# Every mode but --dry-run prompts for a sudo password (and --grant/--revoke
+# wait for Enter), so they need a real terminal (not `!` in an agent session
+# or a piped run). Check up front and cache sudo credentials before anything
+# changes.
 if [ "$MODE" != dry-run ]; then
   if [ ! -t 0 ]; then
     printf 'error: --%s needs an interactive terminal (sudo password, Enter prompt)\n' "$MODE" >&2
@@ -97,14 +106,20 @@ case "$MODE" in
     before=$(daemon_binary)
     sudo "$NIX" upgrade-nix
     if [ "$(daemon_binary)" = "$before" ]; then
-      printf '\nDaemon binary unchanged; existing grants still apply.\n'
+      printf '\nDaemon binary unchanged.\n'
       exit 0
     fi
-    grant
+    printf '\nNew daemon binary; earlier privacy grants no longer match it.\n'
+    printf 'Remove the stale nix entries in App Management (and Full Disk Access).\n'
     show_state
     ;;
   grant)
     show_state
-    grant
+    toggle_app_management "Remove any older nix entry, click +, press Cmd-Shift-G, paste the
+path above, and turn it on. Turn it off again with --revoke after the build."
+    printf '\nApp Management is on for every local build until you run --revoke.\n'
+    ;;
+  revoke)
+    toggle_app_management "Turn the nix entry off (or remove it)."
     ;;
 esac
