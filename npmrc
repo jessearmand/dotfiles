@@ -1,1 +1,4 @@
 min-release-age=7
+min-release-age-exclude[]=@oxfmt/*
+min-release-age-exclude[]=npm
+min-release-age-exclude[]=cc-safety-net

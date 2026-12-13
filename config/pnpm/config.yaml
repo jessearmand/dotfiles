@@ -1,1 +1,5 @@
+globalBinDir: /Users/jessearmand/Library/pnpm/bin
 minimumReleaseAge: 10080
+minimumReleaseAgeExclude:
+  - "ai-cli"
+  - "pnpm"
