@@ -41,3 +41,15 @@ run = "sudo script/spotlight-exclude-caches --list"
 [tasks."spotlight:apply"]
 description = "Exclude cache dirs from Spotlight and restart indexing (needs sudo)"
 run = "sudo script/spotlight-exclude-caches --apply"
+
+[tasks."nix:upgrade"]
+description = "Dry run: installed Nix, daemon binary, and the version upgrade-nix would install"
+run = "script/nix-upgrade --dry-run"
+
+[tasks."nix:upgrade:apply"]
+description = "Upgrade Nix, re-grant Full Disk Access + App Management, restart the daemon (sudo)"
+run = "script/nix-upgrade --apply"
+
+[tasks."nix:grant"]
+description = "Re-grant the daemon's macOS privacy permissions and restart it (sudo)"
+run = "script/nix-upgrade --grant"

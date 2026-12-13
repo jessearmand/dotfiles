@@ -29,6 +29,8 @@ touch ~/.gitconfig.private && chmod 600 ~/.gitconfig.private
 mise run spotlight            # dry run of Spotlight cache exclusions; spotlight:list, spotlight:apply (all sudo)
 mise run audit                # audit global cargo/pnpm/npm/bun/yarn/uv packages now
 mise run audit:agent:install  # weekly launchd agent; also audit:agent:run/status/uninstall, audit:log
+mise run nix:upgrade          # dry run of `nix upgrade-nix`; nix:upgrade:apply upgrades and re-grants
+                              # the daemon's Full Disk Access + App Management; nix:grant re-grants only
 ```
 
 ## Managed Files

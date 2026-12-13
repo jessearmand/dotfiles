@@ -1,0 +1,99 @@
+#!/bin/sh
+# Upgrades the multi-user Nix install and walks through re-granting the macOS
+# privacy permissions the daemon needs.
+#
+# Nix binaries are ad-hoc signed (no Team ID), so TCC pins a grant to that
+# build's code hash: every `nix upgrade-nix` produces a binary that the
+# existing Full Disk Access / App Management entries no longer match. Without
+# them the daemon cannot finish building outputs that contain a signed .app
+# bundle (e.g. docker-sbx): "clearing flags of path ...: Operation not
+# permitted". Apple ships no CLI to grant TCC, so this opens the panes and
+# waits; the grant itself is manual.
+set -eu
+
+NIX=/nix/var/nix/profiles/default/bin/nix
+DAEMON_LINK=/nix/var/nix/profiles/default/bin/nix-daemon
+DAEMON_LABEL=system/org.nixos.nix-daemon
+PANE=x-apple.systempreferences:com.apple.preference.security
+
+usage() {
+  cat <<'USAGE'
+Usage: script/nix-upgrade [--dry-run | --apply | --grant]
+
+  --dry-run  (default) show the installed Nix, the daemon binary that holds
+             the privacy grants, and the version an upgrade would install.
+  --apply    run `sudo nix upgrade-nix`, then do the --grant steps.
+  --grant    re-grant without upgrading: print the daemon binary, open the
+             Full Disk Access and App Management panes, wait, then restart
+             the daemon (sudo) and confirm it came back.
+USAGE
+}
+
+daemon_binary() {
+  readlink -f "$DAEMON_LINK"
+}
+
+show_state() {
+  printf 'installed: %s\n' "$("$NIX" --version)"
+  printf 'daemon:    %s\n' "$(daemon_binary)"
+  codesign -dv "$(daemon_binary)" 2>&1 | grep -E '^Signature=' |
+    sed 's/^/           /'
+}
+
+grant() {
+  bin=$(daemon_binary)
+  printf '\nGrant both permissions to:\n  %s\n\n' "$bin"
+  printf 'In each pane: remove any older nix entry, click +, press Cmd-Shift-G,\n'
+  printf 'paste the path above, and make sure the toggle is on.\n'
+  open "$PANE?Privacy_AllFiles"
+  open "$PANE?Privacy_AppBundles"
+  printf '\nPress Enter once both are granted (Ctrl-C to stop) '
+  read -r _
+
+  sudo launchctl kickstart -k "$DAEMON_LABEL"
+  # kickstart returns before the new process is up; give it a moment.
+  sleep 2
+  running=$(pgrep -f "$DAEMON_LINK" | head -n 1 || true)
+  if [ -z "$running" ]; then
+    printf 'error: nix-daemon is not running after restart\n' >&2
+    exit 1
+  fi
+  printf 'nix-daemon restarted: pid %s, started %s\n' \
+    "$running" "$(ps -o lstart= -p "$running")"
+}
+
+MODE=dry-run
+for arg in "$@"; do
+  case "$arg" in
+    --dry-run) MODE=dry-run ;;
+    --apply) MODE=apply ;;
+    --grant) MODE=grant ;;
+    -h | --help) usage; exit 0 ;;
+    *) usage >&2; exit 2 ;;
+  esac
+done
+
+[ "$(uname -s)" = Darwin ] || { printf 'error: macOS only\n' >&2; exit 1; }
+[ -x "$NIX" ] || { printf 'error: %s not found\n' "$NIX" >&2; exit 1; }
+
+case "$MODE" in
+  dry-run)
+    show_state
+    "$NIX" upgrade-nix --dry-run 2>&1 | grep -E 'would upgrade|already|up to date' || true
+    ;;
+  apply)
+    show_state
+    before=$(daemon_binary)
+    sudo "$NIX" upgrade-nix
+    if [ "$(daemon_binary)" = "$before" ]; then
+      printf '\nDaemon binary unchanged; existing grants still apply.\n'
+      exit 0
+    fi
+    grant
+    show_state
+    ;;
+  grant)
+    show_state
+    grant
+    ;;
+esac

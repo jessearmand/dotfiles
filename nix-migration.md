@@ -381,6 +381,36 @@ via `codesign -dv`). This is normal. macOS only complains if Gatekeeper sees
 the binary in a quarantined location (downloads, etc.) — `~/.nix-profile/bin/`
 is fine.
 
+### App bundles need daemon privacy grants (and lose them on upgrade)
+
+Packages whose output contains a signed `.app` bundle — e.g. unfree
+`docker-sbx`, whose `bin/sbx` links into `Sbx.app/Contents/MacOS/` — fail at
+the end of a local build with:
+
+```
+error: clearing flags of path "/nix/store/…-docker-sbx-0.55.0/Applications/Sbx.app": Operation not permitted
+```
+
+The daemon canonicalises every output (owner → root, mtime → 1970,
+`lchflags(path, 0)`), and macOS protects app bundles (`com.apple.macl`) from
+any process without the privacy grants — root included. Unfree packages hit
+this more often because Hydra doesn't cache them, so they always build locally.
+
+Fix (macOS 27.2.1 needed **both**; App Management alone still failed):
+
+1. System Settings → Privacy & Security → **Full Disk Access** and
+   **App Management**: add the daemon binary
+   (`readlink -f /nix/var/nix/profiles/default/bin/nix-daemon`).
+2. `sudo launchctl kickstart -k system/org.nixos.nix-daemon`, then rebuild.
+
+**Upgrades revoke this.** The binary is ad-hoc signed (no Team ID), so TCC
+pins the grant to that build's code hash; `nix upgrade-nix` installs a new
+build at a new path and both grants silently stop matching. Cached packages
+keep installing, so the breakage only surfaces on the next local app-bundle
+build. Upgrade with `mise run nix:upgrade:apply` (wraps `script/nix-upgrade`:
+upgrades, prints the new binary, opens both panes, waits, restarts the
+daemon); `mise run nix:grant` redoes just the grant.
+
 ## Migration patterns and recipes
 
 ### Standard install + brew teardown
