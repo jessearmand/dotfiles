@@ -1,0 +1,54 @@
+#!/bin/sh
+# Keep data out of AppleScript source. The droplet receives only a text file.
+set -eu
+umask 077
+workdir=$1
+header=$2
+dir="$HOME/Library/Logs/package-audit"
+support="$HOME/Library/Application Support/package-audit"
+source_path="$(dirname "$0")/package-audit.applescript"
+app="$support/Package Audit.app"
+mkdir -p "$dir" "$support"
+
+failed=$(awk '/ audit failed / {print $1}' "$workdir/summary" | sort -u | paste -sd, -)
+{
+  jq -Rr 'if length > 120 then .[:119] + "…" else . end' "$workdir/findings"
+  if [ -n "$failed" ]; then
+    printf 'Incomplete audit: %s\n' "$failed"
+  elif [ ! -s "$workdir/findings" ]; then
+    printf 'No known vulnerabilities reported by completed checks.\n'
+  fi
+} >"$workdir/message.txt"
+
+report=$(mktemp "$dir/latest.XXXXXX")
+{
+  printf '%s\n\n' "$header"
+  cat "$workdir/message.txt"
+  printf '\nSuggested fixes\n\n'
+  printf 'Review the advisory and dependency path before updating. Recheck with script/package-audit after changes.\n'
+  printf 'Checks cover global packages and dependencies. Only npm also includes the active manager package.\n'
+  awk '/VULNERABLE/ && !seen[$1]++ {print $1}' "$workdir/summary" | while read -r manager; do
+    case "$manager" in
+      bun) printf '\nBun • In %s/install/global, review bun audit and run bun audit fix for compatible updates. If pinned, update the parent package shown below.\n' "${BUN_INSTALL:-$HOME/.bun}" ;;
+      uv) printf '\nuv • Upgrade the affected tool using the command below. Check that the dependency reaches a listed fix version.\n' ;;
+      npm) printf '\nnpm • Update the affected global package. For npm itself or its bundled dependencies, update the active npm installation. The audit lockfile is temporary.\n' ;;
+      pnpm|yarn) printf '\n%s • Upgrade the global package that pulls in the affected dependency.\n' "$manager" ;;
+      cargo) printf '\nCargo • Reinstall the affected binary from a release with patched dependencies.\n' ;;
+    esac
+  done
+  if [ -n "$failed" ]; then
+    printf '\nIncomplete checks • Review the errors below, verify tool and registry access, then retry script/package-audit --only %s\n' "$failed"
+  fi
+  printf '\nSummary\n'
+  cat "$workdir/summary" "$workdir/details"
+} >"$report"
+mv -f "$report" "$dir/latest.txt"
+
+compiled="$app/Contents/Resources/Scripts/main.scpt"
+if [ ! -f "$compiled" ] || [ "$source_path" -nt "$compiled" ]; then
+  osacompile -o "$app" "$source_path"
+  plutil -replace CFBundleIdentifier -string com.jessearmand.package-audit.notifications "$app/Contents/Info.plist"
+  codesign --force --sign - "$app"
+fi
+# Wait until the applet has read the message before the audit cleans up.
+open -g -W -a "$app" "$workdir/message.txt"

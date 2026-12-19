@@ -42,7 +42,9 @@ while [ $# -gt 0 ]; do
   shift
 done
 
-workdir=$(mktemp -d "${TMPDIR:-/tmp}/package-audit.XXXXXX")
+script_dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P) || exit 2
+workdir=$(mktemp -d "${TMPDIR:-/tmp}/package-audit.XXXXXX") || exit 2
+: >"$workdir/findings"
 trap 'rm -rf "$workdir"' EXIT INT TERM
 
 # Per-manager outcome codes, collected into the summary.
@@ -63,15 +65,17 @@ has() {
   command -v "$1" >/dev/null 2>&1
 }
 
-# Runs an auditor, streaming its output, and maps its exit status onto our
-# codes: 0 -> OK, anything else -> VULN (native auditors exit non-zero on
-# findings; a tool crash is indistinguishable, which is why the output is kept).
+# A nonzero exit alone can also mean a registry or network failure.
 run_audit() {
-  if "$@"; then
-    return "$OK"
-  else
-    return "$VULN"
-  fi
+  output="$workdir/auditor"
+  status=0
+  NO_COLOR=1 "$@" >"$output" 2>&1 || status=$?
+  cat "$output"
+  [ "$status" -ne 0 ] || return "$OK"
+  finding=$(awk -v manager="$m" -f "$script_dir/package-audit-summary.awk" "$output")
+  [ -n "$finding" ] || return "$FAIL"
+  printf '%s\n' "$finding" >>"$workdir/findings"
+  return "$VULN"
 }
 
 # --- npm --------------------------------------------------------------------
@@ -94,7 +98,14 @@ npm_resolve_lockfile() {
       return 0
     fi
     missing=$(printf '%s\n' "$out" | sed -n "s/.*resource '\(.*\)@[^@']*' could not be found.*/\1/p" | head -1)
-    [ -n "$missing" ] || { printf '%s\n' "$out"; return 1; }
+    if [ -z "$missing" ]; then
+      missing=$(printf '%s\n' "$out" | sed -n 's/.*No matching version found for \(.*\)@[^@ ]*\. *$/\1/p' | head -1)
+    fi
+    if [ -z "$missing" ] || ! jq -e --arg n "$missing" '.dependencies | has($n)' "$proj/package.json" >/dev/null; then
+      printf '%s\n' "$out"
+      return 1
+    fi
+    record npm "$FAIL" "unresolved package: $missing"
     printf 'skipping %s: not on the registry\n' "$missing"
     jq --arg n "$missing" 'del(.dependencies[$n])' "$proj/package.json" >"$proj/package.json.new" \
       && mv "$proj/package.json.new" "$proj/package.json"
@@ -139,6 +150,7 @@ audit_npm() {
     return
   fi
   audited=$(jq -r '.dependencies | keys | join(" ")' "$proj/package.json")
+  [ -n "$audited" ] || return 0
   run_audit npm audit --prefix "$proj"
   record npm "$?" "$audited"
 }
@@ -150,9 +162,11 @@ audit_npm() {
 # instead of looking for one at the workspace root.
 audit_pnpm() {
   has pnpm || { record pnpm "$NOT_INSTALLED" ''; return; }
-  root=$(pnpm root -g 2>/dev/null) || root=''
+  if ! root=$(pnpm root -g) || [ -z "$root" ]; then
+    record pnpm "$FAIL" 'global inventory failed'
+    return
+  fi
   names=''
-  worst=$OK
   for proj in "$root"/*/; do
     [ -f "$proj/pnpm-lock.yaml" ] || continue
     here=$(jq -r '(.dependencies // {}) | keys | join(" ")' "$proj/package.json" 2>/dev/null)
@@ -163,15 +177,13 @@ audit_pnpm() {
     names="$names $here"
     printf -- '-- %s\n' "$here"
     run_audit pnpm audit --dir "$proj" --ignore-workspace
-    code=$?
-    [ "$code" -gt "$worst" ] && worst=$code
+    record pnpm "$?" "$here"
   done
   if [ -z "$names" ]; then
     printf 'no global packages installed\n'
     record pnpm "$NO_GLOBALS" ''
     return
   fi
-  record pnpm "$worst" "${names# }"
 }
 
 # --- bun --------------------------------------------------------------------
@@ -185,7 +197,7 @@ audit_bun() {
     return
   fi
   printf 'global packages: %s\n' "$names"
-  (cd "$gdir" && run_audit bun audit)
+  (cd "$gdir" || exit "$FAIL"; run_audit bun audit)
   record bun "$?" "$names"
 }
 
@@ -245,7 +257,6 @@ audit_cargo() {
 # and hand those to pip-audit. --disable-pip keeps pip-audit from building a
 # scratch venv (which needs ensurepip, absent from uv-managed Pythons). `uvx` is preferred over a bare pip-audit so a
 # broken system-level install cannot mask findings.
-# shellcheck disable=SC2329 # invoked through run_audit
 pip_audit() {
   if has uvx; then
     uvx pip-audit "$@"
@@ -256,8 +267,11 @@ pip_audit() {
 
 audit_uv() {
   has uv || { record uv "$NOT_INSTALLED" ''; return; }
-  tooldir=$(uv tool dir 2>/dev/null)
-  names=$(uv tool list 2>/dev/null | sed -n 's/^\([^- ][^ ]*\) v.*/\1/p' | tr '\n' ' ')
+  if ! tooldir=$(uv tool dir) || ! inventory=$(uv tool list); then
+    record uv "$FAIL" 'tool inventory failed'
+    return
+  fi
+  names=$(printf '%s\n' "$inventory" | sed -n 's/^\([^- ][^ ]*\) v.*/\1/p' | tr '\n' ' ')
   if [ -z "$names" ]; then
     printf 'no global packages installed\n'
     record uv "$NO_GLOBALS" ''
@@ -269,24 +283,51 @@ audit_uv() {
     record uv "$FAIL" 'pip-audit missing'
     return
   fi
-  worst=$OK
   for name in $names; do
-    py="$tooldir/$name/bin/python"
-    [ -x "$py" ] || continue
-    req="$workdir/uv-$name.txt"
-    uv pip freeze --python "$py" >"$req" 2>/dev/null || continue
-    printf -- '-- %s\n' "$name"
-    run_audit pip_audit --requirement "$req" --no-deps --disable-pip --progress-spinner off
-    code=$?
-    [ "$code" -gt "$worst" ] && worst=$code
+    audit_uv_tool "$name"
+    record uv "$?" "$name"
   done
-  record uv "$worst" "${names% }"
+}
+
+audit_uv_tool() {
+  name=$1
+  py="$tooldir/$name/bin/python"
+  printf -- '-- %s\n' "$name"
+  req="$workdir/uv-$name.txt"
+  if [ ! -x "$py" ] || ! uv pip freeze --python "$py" >"$req"; then
+    printf 'cannot inventory %s\n' "$name"
+    return "$FAIL"
+  fi
+  status=0
+  pip_audit --requirement "$req" --no-deps --disable-pip --progress-spinner off \
+    --format json >"$workdir/pip.json" || status=$?
+  if ! jq -e '.dependencies | type == "array"' "$workdir/pip.json" >/dev/null; then
+    return "$FAIL"
+  fi
+  if ! jq -r --arg tool "$name" '
+    .dependencies[] as $dep | $dep.vulns[]? |
+    "uv tool \($tool) • \($dep.name) \($dep.version) • \(.id) • \(.description // "" | sub("^#+ Summary +"; "") | split("  ###")[0] | .[:350])",
+    "  Fix versions: \(.fix_versions | join(", ") | if . == "" then "none listed" else . end)"
+  ' "$workdir/pip.json" >"$workdir/uv-details"; then
+    return "$FAIL"
+  fi
+  if [ -s "$workdir/uv-details" ]; then
+    cat "$workdir/uv-details"
+    head -1 "$workdir/uv-details" >>"$workdir/findings"
+    printf '  Suggested update: uv tool upgrade %s\n' "$name"
+    return "$VULN"
+  fi
+  [ "$status" -eq 0 ] || return "$FAIL"
+  return "$OK"
 }
 
 # --- driver -----------------------------------------------------------------
-printf 'package-audit %s on %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$(hostname -s)"
+header="package-audit $(date '+%Y-%m-%d %H:%M:%S') on $(hostname -s)"
+printf '%s\n' "$header"
+: >"$workdir/details"
 for m in $(printf '%s' "$ONLY" | tr ',' ' '); do
   section "$m"
+  section "$m" >>"$workdir/details"
   case "$m" in
     npm) audit_npm ;;
     pnpm) audit_pnpm ;;
@@ -295,7 +336,8 @@ for m in $(printf '%s' "$ONLY" | tr ',' ' '); do
     cargo) audit_cargo ;;
     uv) audit_uv ;;
     *) printf 'unknown manager %s\n' "$m" ;;
-  esac
+  esac >"$workdir/current" 2>&1
+  tee -a "$workdir/details" <"$workdir/current"
 done
 
 section summary
@@ -310,21 +352,14 @@ printf '%s\n' "$summary" | sed '/^$/d' | while IFS='|' read -r mgr code detail; 
     "$NOT_INSTALLED") printf '%-6s not installed\n' "$mgr" ;;
     "$NO_GLOBALS") printf '%-6s no global packages installed\n' "$mgr" ;;
   esac
-done
+done | tee "$workdir/summary"
 n_vuln=$(printf '%s\n' "$summary" | grep -c "|$VULN|" || true)
 n_fail=$(printf '%s\n' "$summary" | grep -c "|$FAIL|" || true)
 [ "$n_fail" -gt 0 ] && exit_code=2
 [ "$n_vuln" -gt 0 ] && exit_code=1
 
-if [ "$NOTIFY" -eq 1 ] && has osascript; then
-  vuln_list=$(printf '%s\n' "$summary" | awk -F'|' -v v="$VULN" '$2 == v {print $1}' | tr '\n' ' ')
-  fail_list=$(printf '%s\n' "$summary" | awk -F'|' -v f="$FAIL" '$2 == f {print $1}' | tr '\n' ' ')
-  case "$exit_code" in
-    0) msg='All global packages are clean.' ;;
-    1) msg="Vulnerabilities in: ${vuln_list% }" ;;
-    *) msg="Audit failed for: ${fail_list% }" ;;
-  esac
-  osascript -e "display notification \"$msg\" with title \"Package audit\"" >/dev/null 2>&1 || true
+if [ "$NOTIFY" -eq 1 ] && has osacompile; then
+  "$script_dir/package-audit-notify" "$workdir" "$header" || printf 'package-audit notification failed\n' >&2
 fi
 
 exit "$exit_code"

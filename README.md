@@ -156,7 +156,20 @@ vulnerabilities were found, 2 when an auditor could not run.
 
     script/package-audit                 # everything
     script/package-audit --only cargo,uv # a subset
-    script/package-audit --notify        # plus a macOS notification
+    script/package-audit --notify        # post results to Notification Center
+
+On macOS, allow notifications for **Package Audit** in System Settings →
+Notifications. The first notified run compiles a small AppleScript helper in
+`~/Library/Application Support/package-audit/` using built-in macOS tools.
+Clicking a notification opens the **latest** notified report in TextEdit
+(`~/Library/Logs/package-audit/latest.txt`). It includes suggested fixes and
+auditor output. Clicking never runs an upgrade.
+
+Banners highlight a representative advisory per affected check. Bun checks
+the global project and uv checks each installed tool environment. Neither
+checks its own executable. The npm check includes the active npm package in
+a temporary lockfile. Unresolved packages are reported as incomplete even
+when the remaining packages can be audited.
 
 `mise.toml` wraps all of this as tasks, so from the checkout (or with
 `mise -C ~/Develop/dotfiles`) `mise tasks` lists them and:
