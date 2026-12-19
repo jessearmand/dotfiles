@@ -18,6 +18,13 @@ recall ranks decisions, rejected approaches, invariants and gotchas first. query
 mixes memories with history and documentation and can rank documentation above the
 recorded decision.
 
+The brief's precedent section lists each surfaced memory's source sessions.
+Follow those anchors when you need the detail behind a memory; the brief does
+not search transcript history. Search transcripts only as an explicit
+escalation when memories and their anchors miss:
+
+    entire brain query --source history "<question>" --json
+
 Reuse useful code locations from the brief. Use Brain retrieval for previous
 decisions, attempts, documentation, and durable memories - Brain's episodic record
 of what was decided, what went wrong before, and what must stay true. Record one
@@ -26,9 +33,10 @@ when you learn something durable that the code does not already state:
     entire brain remember "<memory>" --path <category.subcategory.type> --json
 
 Categories are architecture, constraints, preferences, project and workflow.
+Each path segment uses only lowercase letters, digits and underscores: write
+project.ci_cache.layout, not project.ci-cache.layout.
 Omitting --path classifies the memory for you, which requires a supported coding
-agent on PATH. Over MCP the same write is the brain_remember tool, which
-requires path. Retrieve with recall, and re-check anchors with verify.
+agent on PATH. Retrieve with recall, and re-check anchors with verify.
 
 Use Brain entities history to connect code changes to earlier checkpoints and
 sessions. Use Brain memory-informed review and workspace
@@ -57,14 +65,14 @@ question through it. Do not automatically install, configure, or repair tools.
 
 Retrieval (query takes --json/--format json|cli/--limit/-n/--branch,
 get/multi-get take --json/--format json|cli/--branch):
-  entire brain query "<query>" --json       # hybrid (lexical+vector, RRF) — the default
-  entire brain query --keyword "<query>" --json      # lexical keyword over memories + history + docs (BM25 for history/docs)
-  entire brain query --semantic "<query>" --json     # vector/semantic over memories + docs (+ history/conversation with a Gemma-class embedder)
+  entire brain query "<query>" --json       # BM25 lexical over memories + history + docs — the only ranking (semantic retrieval was removed)
+  entire brain query --keyword "<query>" --json      # match keywords and identifiers only
+  entire brain query --source history "<query>" --json  # explicit transcript-history escalation when memories miss
   entire brain get <id> --json              # fetch one item by id (fact:… | history:… | doc:…)
   entire brain multi-get <id>... --json     # fetch several by id
 
 Small top-level surface:
-  entire brain status [repo] --json         # sources, memories+verification, semantic coverage/freshness/blind spots, live state
+  entire brain status [repo] --json         # sources, memories+verification, retrieval identity, freshness/blind spots, live state
   entire brain status --fail-on release     # CI gate: nonzero when freshness is not ok or blind spots exist (also: unsafe, degraded, blind-spots)
   entire brain overview [repo] --json
   entire brain brief "<task>" --json
