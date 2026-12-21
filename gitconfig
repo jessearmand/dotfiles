@@ -83,9 +83,17 @@
 	helper =
 	helper = fnox -c ~/Develop/fnox.toml GIT_TOKEN
 	username = x
+[dgit]
+	host = git.jessearmand.com
+
+# Cursor origin: auth through its CLI. The host section also covers /git paths.
+# Tilde, not bare `origin`, so GUI apps without ~/.local/bin on PATH still work.
+[credential "https://origin.cursor.com"]
+	helper =
+	helper = !~/.local/bin/origin credential-helper
+[http "https://origin.cursor.com"]
+	postBuffer = 67108864
 
 # Identity, signing key and other per-machine values. Last, so it wins.
 [include]
 	path = ~/.gitconfig.private
-[dgit]
-	host = git.jessearmand.com
