@@ -114,21 +114,25 @@ Pure binary CLI tools, well-maintained in nixpkgs, no macOS-specific patches.
 Single-command batch is safe:
 
 ```sh
-nix profile install nixpkgs#{ast-grep,coreutils,difftastic,gh,mkcert,p7zip,pkgconf,ripgrep,shellcheck,tree,wget}
+nix profile install nixpkgs#{ast-grep,coreutils-prefixed,difftastic,gh,mkcert,p7zip,pkgconf,ripgrep,shellcheck,tree,wget}
 brew uninstall ast-grep coreutils difftastic gh mkcert p7zip pkgconf ripgrep shellcheck tree wget
 brew autoremove
 ```
 
-Validated in this session: ast-grep, coreutils, difftastic, gh, mkcert, p7zip,
-pkgconf, ripgrep, shellcheck, tree, wget, plus stylua, tmux, lua-language-server.
+Validated in this session: ast-grep, coreutils-prefixed, difftastic, gh, mkcert,
+p7zip, pkgconf, ripgrep, shellcheck, tree, wget, plus stylua, tmux,
+lua-language-server.
 
 Notes:
-- `coreutils`: nix puts `ls`, `cp`, `md5sum`, `sha1sum`, etc. **unprefixed** on
-  PATH (no `g` prefix like brew does on macOS). With nix-first PATH, `ls`
-  becomes GNU ls — long-form flags work, but BSD-only flags (`ls -G` for color)
-  break. Watch for aliases.
-- `md5sha1sum` (brew formula) has no nix counterpart and isn't needed —
-  coreutils provides those binaries natively.
+- `coreutils-prefixed` (not `coreutils`): unprefixed `nixpkgs#coreutils` puts
+  ~89 GNU binaries (`cp`, `ls`, `date`, `stat`, `readlink`, `mktemp`, …) ahead
+  of `/bin` and `/usr/bin` on a nix-first PATH, shadowing macOS BSD defaults
+  and breaking BSD-only flags (`ls -G`, `stat -f`, `date -v`, etc.).
+  `nixpkgs#coreutils-prefixed` installs them with a `g` prefix (`gcp`, `gls`,
+  `gdate`, `gstat`, …), matching Homebrew's macOS convention.
+- `md5sha1sum` (brew formula) has no nix counterpart and isn't needed — macOS
+  ships `/sbin/md5sum` and `/sbin/sha1sum` natively, and `coreutils-prefixed`
+  provides `gmd5sum`/`gsha1sum`.
 - `difftastic` binary is `difft`, not `difftastic` (same in brew). Existing
   `~/.gitconfig` `[difftool "difftastic"]` blocks already use `difft`.
 
@@ -583,14 +587,15 @@ graph. Diagnose with `ls -la /opt/homebrew/Cellar/<name>` (empty dir or symlink
 | `ffmpeg` | Tier 2 | nix 8.0.1 with `libmp3lame`. Validated on WAV → MP3 (mono 24kHz). |
 | `ghostscript`, `qpdf` | Tier 2 | Standalone PDF tooling. |
 | `ocrmypdf` | Tier 2 | Custom build with stub unpaper (see "Stub a broken dep"). Base mode works, `--clean` fails fast. **2026-06 follow-up: dropped entirely instead** — if you don't actually need OCR, dropping it avoids the stub build and cascade-frees ghostscript/qpdf/tesseract/unpaper (~900 MB). |
-| `ast-grep`, `coreutils`, `difftastic`, `gh`, `mkcert`, `p7zip`, `pkgconf`, `ripgrep`, `shellcheck`, `tree`, `wget` | Tier 1 | Single batch install. |
+| `ast-grep`, `coreutils-prefixed`, `difftastic`, `gh`, `mkcert`, `p7zip`, `pkgconf`, `ripgrep`, `shellcheck`, `tree`, `wget` | Tier 1 | Single batch install (`coreutils` later swapped to `coreutils-prefixed` — see Tier 1 notes). |
 | `neovim` | Tier 2 | 0.12.2 plain build. LazyVim's 43 plugins discovered cleanly, `:checkhealth` no errors. |
 | `lua-language-server`, `luarocks`, `stylua` | Tier 2 | Lua tooling for nvim. |
 | `tmux` | (collateral; restored) | Brew cascade-removed it during `tmuxai` cleanup. Restored via nix to align with migration direction. |
 
 Brew uninstalled, no nix replacement needed: `tmuxai` (rare), `pipx` (uv
 covers it), `tesseract-lang` (ocrmypdf bundles its own tesseract closure),
-`md5sha1sum` (subsumed by nix coreutils).
+`md5sha1sum` (covered by macOS `/sbin/md5sum`, `/sbin/sha1sum` and
+`coreutils-prefixed`).
 
 Brew leaves: 33 → 14 (-58%). Brew formulae: 115 → 25 (-78%). Nix profile: 21
 packages.
