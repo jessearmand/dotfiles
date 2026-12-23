@@ -1,6 +1,9 @@
 {
   "enabled": true,
   "telemetry": true,
+  "strategy_options": {
+    "checkpoint_push_remote": "entire-private"
+  },
   "checkpoints": {
     "primary": {
       "type": "git-refs"
